@@ -259,3 +259,71 @@ def test_airflow_secrets_toml_provider_invalid_content():
 
     assert ti.state == State.SUCCESS
     assert result["exception_raised"]
+
+
+@pytest.mark.parametrize("cache_scenario", [
+    "basic_caching",
+    "multiple_keys", 
+    "cache_clear"
+])
+def test_airflow_secrets_provider_negative_caching(cache_scenario):
+    """Test that negative caching reduces repeated API calls for non-existent variables"""
+    dag = DAG(dag_id="test_dag", start_date=DEFAULT_DATE)
+
+    def test_task():
+        from dlt.common.configuration.providers.airflow import AirflowSecretsTomlProvider
+        from unittest.mock import patch
+        
+        provider = AirflowSecretsTomlProvider()
+        
+        with patch('airflow.models.Variable.get') as mock_get:
+            mock_get.return_value = None  # Simulate variable not found
+            
+            if cache_scenario == "basic_caching":
+                # Test basic caching behavior
+                result1 = provider._look_vault("test_key", str)
+                result2 = provider._look_vault("test_key", str)  # Should use cache
+                return {
+                    "api_calls": mock_get.call_count,
+                    "expected_calls": 1,
+                    "results": [result1, result2]
+                }
+            
+            elif cache_scenario == "multiple_keys":
+                # Test multiple keys behavior
+                keys = ["key1", "key2", "key1", "key3", "key2"]  # key1 and key2 repeated
+                results = [provider._look_vault(key, str) for key in keys]
+                return {
+                    "api_calls": mock_get.call_count,
+                    "expected_calls": 3,  # Only unique keys should make API calls
+                    "results": results
+                }
+            
+            elif cache_scenario == "cache_clear":
+                # Test cache clearing
+                provider._look_vault("test_key", str)
+                provider.clear_lookup_cache()
+                provider._look_vault("test_key", str)  # Should make new API call
+                return {
+                    "api_calls": mock_get.call_count,
+                    "expected_calls": 2,  # Call before and after clear
+                    "results": [None, None]
+                }
+
+    task = PythonOperator(task_id="test_task", python_callable=test_task, dag=dag)
+
+    dag.create_dagrun(
+        state=DagRunState.RUNNING,
+        execution_date=DEFAULT_DATE,
+        start_date=DEFAULT_DATE,
+        run_type=DagRunType.MANUAL,
+    )
+
+    ti = TaskInstance(task=task, execution_date=DEFAULT_DATE)
+    ti.run()
+
+    result = ti.xcom_pull(task_ids="test_task")
+
+    assert ti.state == State.SUCCESS
+    assert result["api_calls"] == result["expected_calls"]
+    assert all(r is None for r in result["results"])

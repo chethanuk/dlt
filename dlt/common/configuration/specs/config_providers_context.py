@@ -32,7 +32,7 @@ class ConfigProvidersConfiguration(BaseConfiguration):
     enable_google_secrets: bool = False
 
     airflow_secrets: VaultProviderConfiguration = VaultProviderConfiguration(
-        only_secrets=False, only_toml_fragments=False, list_secrets=False
+        only_secrets=True, only_toml_fragments=True, list_secrets=True
     )
     google_secrets: VaultProviderConfiguration = VaultProviderConfiguration(
         only_secrets=True, only_toml_fragments=True, list_secrets=False
